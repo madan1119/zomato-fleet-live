@@ -2,15 +2,14 @@ import streamlit as st
 import pandas as pd
 from supabase import create_client
 from datetime import date, timedelta
+from admin_tools import render_edit_and_riders
 
 st.set_page_config(page_title="Zomato 3PL Fleet", page_icon="🛵", layout="wide")
 sb = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 PIN = str(st.secrets.get("ADMIN_PIN", "9999"))
 st.markdown("<style>.stMetric{background:#f8f9fa;padding:10px;border-radius:8px;border-left:4px solid #e23744;}</style>", unsafe_allow_html=True)
 
-if "role" not in st.session_state:
-    st.session_state.update({"role": None, "uid": None, "uname": None})
-
+if "role" not in st.session_state: st.session_state.update({"role": None, "uid": None, "uname": None})
 st.title("🛵 Zomato 3PL Fleet Manager")
 
 if st.session_state.role is None:
@@ -26,7 +25,7 @@ if st.session_state.role is None:
         if st.button("View My Data", type="primary"):
             res = sb.table("riders").select("*").eq("rider_id", rid).eq("pin", rp).execute()
             if res.data:
-                u = res.data.pop(0)
+                u = res.data[0]
                 st.session_state.update({"role": "rider", "uid": u["rider_id"], "uname": u["name"]}); st.rerun()
             else: st.error("Invalid FE ID or PIN")
     st.stop()
@@ -68,7 +67,7 @@ if st.session_state.role == "rider":
     if not ma.empty: st.subheader("Advances"); st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
 
 elif st.session_state.role == "admin":
-    t1, t2, t3, t4, t5 = st.tabs(["📊 Profit (2 Wks)", "📤 Daily Entry", "💸 Advances", "✏️ Edit / Delete", "👥 Riders"])
+    t1, t2, t3, t4 = st.tabs(["📊 Profit (2 Wks)", "📤 Daily Entry", "💸 Advances", "⚙️ Edit & Riders"])
     with t1:
         if not logs.empty:
             wk = st.radio("Week (Mon–Sun)", ["This Week", "Last Week", "2 Weeks (All)"], horizontal=True)
@@ -95,8 +94,8 @@ elif st.session_state.role == "admin":
     with t2:
         d_in = st.date_input("Date", value=td)
         mr = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"])
-        sid = mr.split(" - ").pop(0)
-        dr = float(riders.loc[riders["rider_id"] == sid].to_dict("records").pop(0).get("main_rate") or 45.0)
+        sid = mr.split(" - ")[0]
+        dr = float(riders.loc[riders["rider_id"] == sid].to_dict("records")[0].get("main_rate") or 45.0)
         with st.form("man"):
             z1, z2, z3 = st.columns(3)
             zb = z1.number_input("Zomato Base (₹)", 0.0, 500.0, 60.0, 1.0); zi = z2.number_input("Zomato Incentive (₹)", 0.0, 500.0, 0.0, 1.0); rsp = z3.number_input("🎉 Special Day Extra/Ord (₹)", 0.0, 500.0, 0.0, 5.0)
@@ -114,15 +113,6 @@ elif st.session_state.role == "admin":
         with st.form("adv"):
             ad_d = st.date_input("Date", value=td); ad_r = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"]); ad_a = st.number_input("Amount (₹)", 1.0, 50000.0, 200.0); ad_n = st.text_input("Reason", "Petrol Cash")
             if st.form_submit_button("Save Advance", type="primary"):
-                sb.table("advances").insert({"adv_date": str(ad_d), "rider_id": ad_r.split(" - ").pop(0), "amount": ad_a, "note": ad_n}).execute(); st.rerun()
+                sb.table("advances").insert({"adv_date": str(ad_d), "rider_id": ad_r.split(" - ")[0], "amount": ad_a, "note": ad_n}).execute(); st.rerun()
     with t4:
-        st.subheader("✏️ Edit or Delete Daily Entry")
-        if not logs.empty:
-            opts = [f"#{r['id']} | {r['log_date']} | {r['rider_id']} | Orders: {r['total_orders']}" for _, r in logs.iterrows()]
-            sel = st.selectbox("Select Entry", opts)
-            eid = int(sel.split("|").pop(0).strip().lstrip("#"))
-            row = logs.loc[logs["id"] == eid].to_dict("records").pop(0)
-            with st.container(border=True):
-                st.markdown(f"**Editing Entry #{eid} — Rider `{row['rider_id']}`**")
-                with st.form("edit_log"):
-                    ec1, ec2, ec3 = st.columns(3)
+        render_edit_and_riders(sb, logs, advs, riders)

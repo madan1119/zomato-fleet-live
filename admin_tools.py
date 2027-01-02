@@ -1,10 +1,50 @@
 import streamlit as st
-from datetime import date
+import pandas as pd
+from datetime import date, timedelta
 
 def render_edit_and_riders(sb, logs, advs, riders):
-    t4, t5 = st.tabs(["✏️ Edit / Delete Entry", "👥 Add / Edit Riders"])
+    td = date.today()
+    mon_this = td - timedelta(days=td.weekday())
+    mon_last = mon_this - timedelta(days=7)
+    sun_last = mon_this - timedelta(days=1)
+
+    t4, t5, t6 = st.tabs(["📥 Download & Clear Week", "✏️ Edit / Delete Entry", "👥 Add / Edit Riders"])
+
     with t4:
-        st.subheader("✏️ Edit or Delete Daily Entry")
+        st.subheader(f"📥 Step 1: Download Report Before Deleting")
+        st.caption(f"Last Week (Mon–Sun): **{mon_last}** to **{sun_last}** | Thursday Salary Payout")
+        rep_choice = st.radio("Select Report to Download", ["Last Week (Mon–Sun)", "Both Weeks (14 Days)"], horizontal=True)
+        dl_logs = logs[logs["log_date"] < str(mon_this)].copy() if (rep_choice == "Last Week (Mon–Sun)" and not logs.empty) else logs.copy()
+        dl_advs = advs[advs["adv_date"] < str(mon_this)].copy() if (rep_choice == "Last Week (Mon–Sun)" and not advs.empty) else advs.copy()
+
+        if not dl_logs.empty:
+            for c in ["total_orders", "denied_orders", "rider_special_bonus"]:
+                if c not in dl_logs.columns: dl_logs[c] = 0
+            dl_logs["Total_Orders"] = dl_logs["total_orders"].where(dl_logs["total_orders"] > 0, dl_logs["single_orders"] + dl_logs["batch_orders"])
+            dl_logs["Zomato_Rev"] = dl_logs["Total_Orders"] * (dl_logs["z_single_rate"].fillna(60.0) + dl_logs["daily_bonus"].fillna(0))
+            dl_logs["Rider_Pay"] = (dl_logs["single_orders"] * dl_logs["r_single_rate"]) + (dl_logs["batch_orders"] * dl_logs["r_batch_rate"]) + (dl_logs["Total_Orders"] * dl_logs["rider_special_bonus"].fillna(0))
+            dl_logs["Net_Profit"] = dl_logs["Zomato_Rev"] - dl_logs["Rider_Pay"]
+            csv_data = dl_logs.to_csv(index=False).encode("utf-8")
+            st.download_button("⬇️ Download Full Work & Profit Report (CSV)", data=csv_data, file_name=f"Zomato_Fleet_Report_{mon_last}_to_{sun_last}.csv", mime="text/csv", type="primary")
+        else:
+            st.info("No work logs found for the selected period.")
+
+        if not dl_advs.empty:
+            adv_csv = dl_advs.to_csv(index=False).encode("utf-8")
+            st.download_button("⬇️ Download Advances Report (CSV)", data=adv_csv, file_name=f"Zomato_Advances_{mon_last}_to_{sun_last}.csv", mime="text/csv")
+
+        st.divider()
+        st.subheader(f"🗑️ Step 2: Permanently Delete Last Week ({mon_last} to {sun_last})")
+        st.warning("Only do this after downloading your report and paying Thursday salary. This permanently removes Last Week's orders and advances while keeping This Week safe.")
+        confirm_del = st.checkbox("Yes, I downloaded the report and paid salary — delete Last Week permanently")
+        if st.button("🔥 Delete Last Week Data Permanently", type="primary", disabled=not confirm_del):
+            sb.table("daily_logs").delete().lt("log_date", str(mon_this)).execute()
+            sb.table("advances").delete().lt("adv_date", str(mon_this)).execute()
+            st.success("Last week's data has been permanently deleted!")
+            st.rerun()
+
+    with t5:
+        st.subheader("✏️ Edit or Delete Single Entry")
         if not logs.empty:
             opts = [f"#{r['id']} | {r['log_date']} | {r['rider_id']} | Orders: {r['total_orders']}" for _, r in logs.iterrows()]
             sel = st.selectbox("Select Entry", opts)
@@ -39,7 +79,8 @@ def render_edit_and_riders(sb, logs, advs, riders):
             asel = st.selectbox("Select Advance", aopts)
             if st.button("🗑️ Delete Selected Advance"):
                 sb.table("advances").delete().eq("id", int(asel.split("|")[0].strip().lstrip("#"))).execute(); st.rerun()
-    with t5:
+
+    with t6:
         st.subheader(f"👥 Manage Riders ({len(riders)} Total)")
         with st.container(border=True):
             st.markdown("**➕ Add New Rider**")

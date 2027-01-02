@@ -2,7 +2,7 @@ import streamlit as st
 import pandas as pd
 from supabase import create_client
 from datetime import date, timedelta
-from admin_tools import render_edit_and_riders
+from admin_tools import render_admin_tabs
 
 st.set_page_config(page_title="Zomato 3PL Fleet", page_icon="🛵", layout="wide")
 sb = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
@@ -39,6 +39,7 @@ if st.sidebar.button("Logout"): st.session_state.role = None; st.rerun()
 td = date.today()
 mon_this = td - timedelta(days=td.weekday())
 mon_last = mon_this - timedelta(days=7)
+sun_last = mon_this - timedelta(days=1)
 
 riders = pd.DataFrame(sb.table("riders").select("*").order("rider_id").execute().data or [])
 logs = pd.DataFrame(sb.table("daily_logs").select("*").gte("log_date", str(mon_last)).order("log_date", desc=True).execute().data or [])
@@ -75,7 +76,7 @@ if st.session_state.role == "rider":
     if not ma.empty: st.subheader("Advances"); st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
 
 elif st.session_state.role == "admin":
-    t1, t2, t3, t4 = st.tabs(["📊 Profit (2 Wks)", "📤 Daily Entry", "💸 Advances", "⚙️ Edit & Riders"])
+    t1, t_manage = st.tabs(["📊 Profit (2 Wks)", "⚙️ Manage Fleet"])
     with t1:
         if not logs.empty:
             wk = st.radio("Week (Mon–Sun)", ["This Week", "Last Week", "2 Weeks (All)"], horizontal=True)
@@ -101,23 +102,5 @@ elif st.session_state.role == "admin":
                 bad_riders = s[s["Denied"] > 0]["Name"].tolist()
                 if bad_riders: st.error(f"🚨 High Denied Orders Warning: {', '.join(bad_riders)}")
                 st.dataframe(s.style.apply(red_denied, subset=["Denied"]), use_container_width=True, hide_index=True)
-    with t2:
-        d_in = st.date_input("Date", value=td)
-        mr = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"])
-        sid = mr.split(" - ").pop(0)
-        dr = float(riders.loc[riders["rider_id"] == sid].to_dict("records").pop(0).get("main_rate") or 45.0)
-        with st.form("man"):
-            z1, z2, z3, z4 = st.columns(4)
-            zb = z1.number_input("Zomato Base (₹)", 0.0, 500.0, 60.0, 1.0); zi = z2.number_input("Zomato Incentive (₹)", 0.0, 500.0, 0.0, 1.0); rsp = z3.number_input("🎉 Special Extra/Ord (₹)", 0.0, 500.0, 0.0, 5.0); ekm = z4.number_input("🛣️ Extra KM (₹)", 0.0, 5000.0, 0.0, 10.0)
-            c1, c2, c3 = st.columns(3)
-            mh = c1.number_input("Hours (e.g. 10.67)", 0.0, 24.0, 10.0, 0.01, format="%.2f"); mtot = c2.number_input("Total Orders", 0, 200, 20, 1); mden = c3.number_input("Denied", 0, 100, 0, 1)
-            c4, c5, c6, c7 = st.columns(4)
-            ms = c4.number_input("Main Orders", 0, 200, 15, 1); mb = c5.number_input("Batch Orders", 0, 200, 5, 1); rs = c6.number_input("Main Rate (₹)", 0.0, 500.0, dr, 1.0); rb = c7.number_input("Batch Rate (₹)", 0.0, 500.0, 25.0, 1.0)
-            ft = mtot if mtot > 0 else (ms + mb)
-            zd, rd = ft * (zb + zi), (ms * rs) + (mb * rb) + (ft * rsp) + ekm
-            st.info(f"Zomato: **₹{zd:,.2f}** | Rider: **₹{rd:,.2f}** (incl. ₹{ekm:,.0f} Extra KM) | Profit: **₹{zd - rd:,.2f}**")
-            if st.form_submit_button("Save Entry", type="primary"):
-                sb.table("daily_logs").insert({"log_date": str(d_in), "rider_id": sid, "login_hours": mh, "total_orders": ft, "single_orders": ms, "batch_orders": mb, "denied_orders": mden, "z_single_rate": zb, "z_batch_rate": zb, "r_single_rate": rs, "r_batch_rate": rb, "daily_bonus": zi, "rider_special_bonus": rsp, "extra_km_pay": ekm}).execute()
-                st.success("Saved!"); st.rerun()
-    with t3:
-        with st.form("adv"):
+    with t_manage:
+        render_admin_tabs(sb, logs, advs, riders, td, mon_this, mon_last, sun_last)

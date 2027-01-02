@@ -49,6 +49,9 @@ advs = pd.DataFrame(supabase.table("advances").select("*").order("adv_date", des
 if not riders.empty and "main_rate" not in riders.columns:
     riders["main_rate"] = 45.0
 
+# ==========================================
+# RIDER VIEW (STRICTLY PRIVATE)
+# ==========================================
 if st.session_state.role == "rider":
     uid = st.session_state.uid
     st.header(f"👋 {st.session_state.uname} (FE ID: {uid})")
@@ -83,40 +86,65 @@ if st.session_state.role == "rider":
         st.subheader("Advances & Deductions")
         st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
 
+# ==========================================
+# OWNER VIEW (FULL PROFIT + EDIT/DELETE)
+# ==========================================
 elif st.session_state.role == "admin":
-    t1, t2, t3, t4 = st.tabs(["📊 Summary", "📤 Daily Entry", "💸 Advances", "👥 Riders & Rates"])
+    t1, t2, t3, t4, t5 = st.tabs(["📊 Summary & Profit", "📤 Daily Entry", "💸 Advances", "🛠️ Fix / Delete Entry", "👥 Riders & Rates"])
+
     with t1:
         if not logs.empty:
             for col in ["total_orders", "denied_orders"]:
                 if col not in logs.columns:
                     logs[col] = 0
             logs["Total_Ord"] = logs["total_orders"].where(logs["total_orders"] > 0, logs["single_orders"] + logs["batch_orders"])
-            logs["Day_Earning"] = (logs["single_orders"] * logs["r_single_rate"]) + (logs["batch_orders"] * logs["r_batch_rate"]) + logs["daily_bonus"].fillna(0)
+            logs["Zomato_Rev"] = logs["Total_Ord"] * (logs["z_single_rate"].fillna(60.0) + logs["daily_bonus"].fillna(0))
+            logs["Rider_Pay"] = (logs["single_orders"] * logs["r_single_rate"]) + (logs["batch_orders"] * logs["r_batch_rate"])
+            logs["My_Profit"] = logs["Zomato_Rev"] - logs["Rider_Pay"]
+
+            tot_all = int(logs["Total_Ord"].sum())
+            tot_main = int(logs["single_orders"].sum())
+            tot_batch = int(logs["batch_orders"].sum())
+            tot_den = int(logs["denied_orders"].fillna(0).sum())
+            tot_zrev = float(logs["Zomato_Rev"].sum())
+            tot_rpay = float(logs["Rider_Pay"].sum())
+            tot_prof = float(logs["My_Profit"].sum())
+
             c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Total Orders", int(logs["Total_Ord"].sum()))
-            c2.metric("Main / Batch", f"{int(logs['single_orders'].sum())} / {int(logs['batch_orders'].sum())}")
-            c3.metric("Denied Orders", int(logs["denied_orders"].fillna(0).sum()))
-            c4.metric("Total Rider Earnings", f"₹{float(logs['Day_Earning'].sum()):,.0f}")
+            c1.metric("Total Orders (All)", tot_all)
+            c2.metric("Main Orders", tot_main)
+            c3.metric("Batch Orders", tot_batch)
+            c4.metric("Denied Orders", tot_den)
+
+            p1, p2, p3 = st.columns(3)
+            p1.metric("Zomato Total Payout (₹60 + Inc)", f"₹{tot_zrev:,.0f}")
+            p2.metric("Total Rider Salary", f"₹{tot_rpay:,.0f}")
+            p3.metric("Your Net Agency Profit", f"₹{tot_prof:,.0f}")
+
+            st.subheader("Everyone's Orders & Profit Breakdown")
             s = logs.groupby("rider_id").agg(
                 Hrs=("login_hours", "sum"),
                 Total_Orders=("Total_Ord", "sum"),
                 Main=("single_orders", "sum"),
                 Batch=("batch_orders", "sum"),
                 Denied=("denied_orders", "sum"),
-                Gross_Earning=("Day_Earning", "sum")
+                Zomato_Paid=("Zomato_Rev", "sum"),
+                Rider_Gross=("Rider_Pay", "sum"),
+                Net_Profit=("My_Profit", "sum")
             ).reset_index()
-            s = pd.merge(riders[["rider_id", "name", "main_rate"]].rename(columns={"rider_id": "FE_ID", "name": "Name", "main_rate": "Rate"}), s, left_on="FE_ID", right_on="rider_id", how="left").drop(columns=["rider_id"]).fillna(0)
+            s = pd.merge(riders[["rider_id", "name", "main_rate"]].rename(columns={"rider_id": "FE_ID", "name": "Name", "main_rate": "Main_Rate"}), s, left_on="FE_ID", right_on="rider_id", how="left").drop(columns=["rider_id"]).fillna(0)
             if not advs.empty:
                 ad = advs.groupby("rider_id")["amount"].sum().reset_index().rename(columns={"rider_id": "FE_ID", "amount": "Advances"})
                 s = pd.merge(s, ad, on="FE_ID", how="left").fillna(0)
             else:
                 s["Advances"] = 0.0
-            s["Net_Payable"] = s["Gross_Earning"] - s["Advances"]
+            s["Final_Rider_Pay"] = s["Rider_Gross"] - s["Advances"]
             st.dataframe(s, use_container_width=True, hide_index=True)
         else:
             st.info("Add today's entries in the 'Daily Entry' tab.")
+
     with t2:
-        st.subheader("Enter Rider Daily Work")
+        st.subheader("Enter Rider Daily Work & Your Zomato Incentive")
         d_in = st.date_input("Date", value=date.today())
         mr = st.selectbox("Select Rider (FE ID - Name)", riders["rider_id"] + " - " + riders["name"])
         sel_id = mr.split(" - ")[0]
@@ -124,6 +152,10 @@ elif st.session_state.role == "admin":
         default_main_rate = float(rider_row.get("main_rate", 45.0) or 45.0)
 
         with st.form("man"):
+            z1, z2 = st.columns(2)
+            z_base = z1.number_input("Zomato Base Pay / Order (₹)", min_value=0.0, max_value=500.0, value=60.0, step=1.0)
+            z_inc = z2.number_input("Today's Zomato Incentive / Order (₹ e.g. 0, 5, 15)", min_value=0.0, max_value=500.0, value=0.0, step=1.0)
+
             c1, c2, c3 = st.columns(3)
             mh = c1.number_input("Login Hours (e.g. 10.67)", min_value=0.0, max_value=24.0, value=10.0, step=0.01, format="%.2f")
             mtot = c2.number_input("Total Orders", min_value=0, max_value=200, value=20, step=1)
@@ -135,11 +167,14 @@ elif st.session_state.role == "admin":
             rs = c6.number_input("Rider Main Rate (₹)", min_value=0.0, max_value=500.0, value=default_main_rate, step=1.0)
             rb = c7.number_input("Batch Rate (₹ Default 25)", min_value=0.0, max_value=500.0, value=25.0, step=1.0)
 
-            est_earn = (ms * rs) + (mb * rb)
-            st.info(f"💰 Calculated Earning for {mr}: **₹{est_earn:,.2f}**")
+            final_tot = mtot if mtot > 0 else (ms + mb)
+            zomato_day = final_tot * (z_base + z_inc)
+            rider_day = (ms * rs) + (mb * rb)
+            profit_day = zomato_day - rider_day
+
+            st.info(f"Zomato Pays You: **₹{zomato_day:,.2f}** | Rider Earns: **₹{rider_day:,.2f}** | Your Profit: **₹{profit_day:,.2f}**")
 
             if st.form_submit_button("Save Daily Entry"):
-                final_tot = mtot if mtot > 0 else (ms + mb)
                 supabase.table("daily_logs").insert({
                     "log_date": str(d_in),
                     "rider_id": sel_id,
@@ -148,35 +183,14 @@ elif st.session_state.role == "admin":
                     "single_orders": ms,
                     "batch_orders": mb,
                     "denied_orders": mden,
-                    "z_single_rate": rs,
-                    "z_batch_rate": rb,
+                    "z_single_rate": z_base,
+                    "z_batch_rate": z_base,
                     "r_single_rate": rs,
                     "r_batch_rate": rb,
-                    "daily_bonus": 0.0
+                    "daily_bonus": z_inc
                 }).execute()
-                st.success(f"Saved! Day Earning: ₹{est_earn:,.2f}")
+                st.success(f"Saved! Your Profit on this entry: ₹{profit_day:,.2f}")
                 st.rerun()
+
     with t3:
         with st.form("adv"):
-            ad_d = st.date_input("Date", value=date.today())
-            ad_r = st.selectbox("Rider (FE ID)", riders["rider_id"] + " - " + riders["name"])
-            ad_a = st.number_input("Amount (₹)", 1.0, 50000.0, 200.0)
-            ad_n = st.text_input("Reason", "Petrol Cash")
-            if st.form_submit_button("Save Deduction"):
-                supabase.table("advances").insert({"adv_date": str(ad_d), "rider_id": ad_r.split(" - ")[0], "amount": ad_a, "note": ad_n}).execute()
-                st.success("Saved!")
-                st.rerun()
-    with t4:
-        st.subheader("Add / Edit Rider FE ID, Name & Individual Main Rate")
-        with st.form("ed"):
-            ca, cb, cc, cd = st.columns(4)
-            ei = ca.text_input("FE ID (e.g. R01 or FE101)").strip().upper()
-            en = cb.text_input("Rider Name")
-            ep = cc.text_input("4-Digit PIN", max_chars=4)
-            er = cd.number_input("Main Order Rate (₹)", min_value=1.0, max_value=500.0, value=45.0, step=1.0)
-            if st.form_submit_button("Save Rider"):
-                if ei and en and ep:
-                    supabase.table("riders").upsert({"rider_id": ei, "name": en, "pin": ep, "main_rate": er}).execute()
-                    st.success(f"Saved {ei} ({en}) at ₹{er}/main order!")
-                    st.rerun()
-        st.dataframe(riders[["rider_id", "name", "pin", "main_rate"]].rename(columns={"rider_id": "FE_ID", "name": "Name", "pin": "PIN", "main_rate": "Main_Rate"}), use_container_width=True, hide_index=True)

@@ -1,7 +1,7 @@
 import streamlit as st
 import pandas as pd
 from supabase import create_client
-from datetime import date
+from datetime import date, timedelta
 
 st.set_page_config(page_title="Zomato Fleet", page_icon="🛵", layout="wide")
 supabase = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
@@ -49,9 +49,6 @@ advs = pd.DataFrame(supabase.table("advances").select("*").order("adv_date", des
 if not riders.empty and "main_rate" not in riders.columns:
     riders["main_rate"] = 45.0
 
-# ==========================================
-# RIDER VIEW (STRICTLY PRIVATE)
-# ==========================================
 if st.session_state.role == "rider":
     uid = st.session_state.uid
     st.header(f"👋 {st.session_state.uname} (FE ID: {uid})")
@@ -61,7 +58,7 @@ if st.session_state.role == "rider":
         for col in ["total_orders", "denied_orders"]:
             if col not in ml.columns:
                 ml[col] = 0
-        ml["Day Earning (₹)"] = (ml["single_orders"] * ml["r_single_rate"]) + (ml["batch_orders"] * ml["r_batch_rate"]) + ml["daily_bonus"].fillna(0)
+        ml["Day Earning (₹)"] = (ml["single_orders"] * ml["r_single_rate"]) + (ml["batch_orders"] * ml["r_batch_rate"])
         tot_o = int(ml["total_orders"].where(ml["total_orders"] > 0, ml["single_orders"] + ml["batch_orders"]).sum())
         tot_h = round(float(ml["login_hours"].sum()), 2)
         tot_den = int(ml["denied_orders"].fillna(0).sum())
@@ -86,60 +83,66 @@ if st.session_state.role == "rider":
         st.subheader("Advances & Deductions")
         st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
 
-# ==========================================
-# OWNER VIEW (FULL PROFIT + EDIT/DELETE)
-# ==========================================
 elif st.session_state.role == "admin":
-    t1, t2, t3, t4, t5 = st.tabs(["📊 Summary & Profit", "📤 Daily Entry", "💸 Advances", "🛠️ Fix / Delete Entry", "👥 Riders & Rates"])
+    t1, t2, t3, t4, t5 = st.tabs(["📊 Summary & Profit", "📤 Daily Entry", "💸 Advances", "🛠️ Fix / Delete", "👥 Riders & Rates"])
 
     with t1:
         if not logs.empty:
-            for col in ["total_orders", "denied_orders"]:
-                if col not in logs.columns:
-                    logs[col] = 0
-            logs["Total_Ord"] = logs["total_orders"].where(logs["total_orders"] > 0, logs["single_orders"] + logs["batch_orders"])
-            logs["Zomato_Rev"] = logs["Total_Ord"] * (logs["z_single_rate"].fillna(60.0) + logs["daily_bonus"].fillna(0))
-            logs["Rider_Pay"] = (logs["single_orders"] * logs["r_single_rate"]) + (logs["batch_orders"] * logs["r_batch_rate"])
-            logs["My_Profit"] = logs["Zomato_Rev"] - logs["Rider_Pay"]
+            filt = st.radio("Filter Period", ["All Time", "Today", "Last 7 Days"], horizontal=True)
+            f_logs = logs.copy()
+            f_advs = advs.copy()
+            today_str = str(date.today())
+            week_str = str(date.today() - timedelta(days=7))
+            if filt == "Today":
+                f_logs = f_logs[f_logs["log_date"] == today_str]
+                if not f_advs.empty:
+                    f_advs = f_advs[f_advs["adv_date"] == today_str]
+            elif filt == "Last 7 Days":
+                f_logs = f_logs[f_logs["log_date"] >= week_str]
+                if not f_advs.empty:
+                    f_advs = f_advs[f_advs["adv_date"] >= week_str]
 
-            tot_all = int(logs["Total_Ord"].sum())
-            tot_main = int(logs["single_orders"].sum())
-            tot_batch = int(logs["batch_orders"].sum())
-            tot_den = int(logs["denied_orders"].fillna(0).sum())
-            tot_zrev = float(logs["Zomato_Rev"].sum())
-            tot_rpay = float(logs["Rider_Pay"].sum())
-            tot_prof = float(logs["My_Profit"].sum())
+            if not f_logs.empty:
+                for col in ["total_orders", "denied_orders"]:
+                    if col not in f_logs.columns:
+                        f_logs[col] = 0
+                f_logs["Total_Ord"] = f_logs["total_orders"].where(f_logs["total_orders"] > 0, f_logs["single_orders"] + f_logs["batch_orders"])
+                f_logs["Zomato_Rev"] = f_logs["Total_Ord"] * (f_logs["z_single_rate"].fillna(60.0) + f_logs["daily_bonus"].fillna(0))
+                f_logs["Rider_Pay"] = (f_logs["single_orders"] * f_logs["r_single_rate"]) + (f_logs["batch_orders"] * f_logs["r_batch_rate"])
+                f_logs["My_Profit"] = f_logs["Zomato_Rev"] - f_logs["Rider_Pay"]
 
-            c1, c2, c3, c4 = st.columns(4)
-            c1.metric("Total Orders (All)", tot_all)
-            c2.metric("Main Orders", tot_main)
-            c3.metric("Batch Orders", tot_batch)
-            c4.metric("Denied Orders", tot_den)
+                c1, c2, c3, c4 = st.columns(4)
+                c1.metric("Total Orders (All)", int(f_logs["Total_Ord"].sum()))
+                c2.metric("Main Orders", int(f_logs["single_orders"].sum()))
+                c3.metric("Batch Orders", int(f_logs["batch_orders"].sum()))
+                c4.metric("Denied Orders", int(f_logs["denied_orders"].fillna(0).sum()))
 
-            p1, p2, p3 = st.columns(3)
-            p1.metric("Zomato Total Payout (₹60 + Inc)", f"₹{tot_zrev:,.0f}")
-            p2.metric("Total Rider Salary", f"₹{tot_rpay:,.0f}")
-            p3.metric("Your Net Agency Profit", f"₹{tot_prof:,.0f}")
+                p1, p2, p3 = st.columns(3)
+                p1.metric("Zomato Total Payout", f"₹{float(f_logs['Zomato_Rev'].sum()):,.0f}")
+                p2.metric("Total Rider Salary", f"₹{float(f_logs['Rider_Pay'].sum()):,.0f}")
+                p3.metric("Your Net Profit", f"₹{float(f_logs['My_Profit'].sum()):,.0f}")
 
-            st.subheader("Everyone's Orders & Profit Breakdown")
-            s = logs.groupby("rider_id").agg(
-                Hrs=("login_hours", "sum"),
-                Total_Orders=("Total_Ord", "sum"),
-                Main=("single_orders", "sum"),
-                Batch=("batch_orders", "sum"),
-                Denied=("denied_orders", "sum"),
-                Zomato_Paid=("Zomato_Rev", "sum"),
-                Rider_Gross=("Rider_Pay", "sum"),
-                Net_Profit=("My_Profit", "sum")
-            ).reset_index()
-            s = pd.merge(riders[["rider_id", "name", "main_rate"]].rename(columns={"rider_id": "FE_ID", "name": "Name", "main_rate": "Main_Rate"}), s, left_on="FE_ID", right_on="rider_id", how="left").drop(columns=["rider_id"]).fillna(0)
-            if not advs.empty:
-                ad = advs.groupby("rider_id")["amount"].sum().reset_index().rename(columns={"rider_id": "FE_ID", "amount": "Advances"})
-                s = pd.merge(s, ad, on="FE_ID", how="left").fillna(0)
+                st.subheader("Everyone's Orders & Profit Breakdown")
+                s = f_logs.groupby("rider_id").agg(
+                    Hrs=("login_hours", "sum"),
+                    Total=("Total_Ord", "sum"),
+                    Main=("single_orders", "sum"),
+                    Batch=("batch_orders", "sum"),
+                    Denied=("denied_orders", "sum"),
+                    Zomato=("Zomato_Rev", "sum"),
+                    Rider_Pay=("Rider_Pay", "sum"),
+                    Profit=("My_Profit", "sum")
+                ).reset_index()
+                s = pd.merge(riders[["rider_id", "name", "main_rate"]].rename(columns={"rider_id": "FE_ID", "name": "Name", "main_rate": "Rate"}), s, left_on="FE_ID", right_on="rider_id", how="left").drop(columns=["rider_id"]).fillna(0)
+                if not f_advs.empty:
+                    ad = f_advs.groupby("rider_id")["amount"].sum().reset_index().rename(columns={"rider_id": "FE_ID", "amount": "Advances"})
+                    s = pd.merge(s, ad, on="FE_ID", how="left").fillna(0)
+                else:
+                    s["Advances"] = 0.0
+                s["Net_Payable"] = s["Rider_Pay"] - s["Advances"]
+                st.dataframe(s, use_container_width=True, hide_index=True)
             else:
-                s["Advances"] = 0.0
-            s["Final_Rider_Pay"] = s["Rider_Gross"] - s["Advances"]
-            st.dataframe(s, use_container_width=True, hide_index=True)
+                st.info("No entries for this period.")
         else:
             st.info("Add today's entries in the 'Daily Entry' tab.")
 
@@ -182,15 +185,3 @@ elif st.session_state.role == "admin":
                     "total_orders": final_tot,
                     "single_orders": ms,
                     "batch_orders": mb,
-                    "denied_orders": mden,
-                    "z_single_rate": z_base,
-                    "z_batch_rate": z_base,
-                    "r_single_rate": rs,
-                    "r_batch_rate": rb,
-                    "daily_bonus": z_inc
-                }).execute()
-                st.success(f"Saved! Your Profit on this entry: ₹{profit_day:,.2f}")
-                st.rerun()
-
-    with t3:
-        with st.form("adv"):

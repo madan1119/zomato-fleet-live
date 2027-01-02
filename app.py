@@ -7,7 +7,7 @@ from admin_tools import render_admin_tabs
 st.set_page_config(page_title="Zomato 3PL Fleet", page_icon="🛵", layout="wide")
 sb = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 PIN = str(st.secrets.get("ADMIN_PIN", "9999"))
-st.markdown("<style>.stMetric{background:#f8f9fa;padding:10px;border-radius:8px;border-left:4px solid #e23744;}</style>", unsafe_allow_html=True)
+st.markdown("<style>.stMetric{background:#f8f9fa;padding:10px;border-radius:8px;border-left:4px solid #e23744;} [data-testid='stToolbar'], [data-testid='stHeader'], #MainMenu, footer, .viewerBadge_container__1QSob, [class^='viewerBadge']{display:none !important;}</style>", unsafe_allow_html=True)
 
 def red_denied(col):
     return ["background-color: #ffcccc; color: #b30000; font-weight: bold;" if pd.notna(v) and v > 0 else "" for v in col]

@@ -8,9 +8,7 @@ sb = create_client(st.secrets["SUPABASE_URL"], st.secrets["SUPABASE_KEY"])
 PIN = str(st.secrets.get("ADMIN_PIN", "9999"))
 st.markdown("<style>.stMetric{background:#f8f9fa;padding:10px;border-radius:8px;border-left:4px solid #e23744;}</style>", unsafe_allow_html=True)
 
-if "role" not in st.session_state:
-    st.session_state.update({"role": None, "uid": None, "uname": None})
-
+if "role" not in st.session_state: st.session_state.update({"role": None, "uid": None, "uname": None})
 st.title("🛵 Zomato 3PL Fleet Manager")
 
 if st.session_state.role is None:
@@ -18,26 +16,18 @@ if st.session_state.role is None:
     if m == "Owner (Admin)":
         p = st.text_input("Owner PIN", type="password")
         if st.button("Login", type="primary"):
-            if p == PIN:
-                st.session_state.role = "admin"
-                st.rerun()
-            else:
-                st.error("Wrong PIN")
+            if p == PIN: st.session_state.role = "admin"; st.rerun()
+            else: st.error("Wrong PIN")
     else:
         rid = st.text_input("FE ID (e.g., R01)").strip().upper()
         rp = st.text_input("4-Digit PIN", type="password").strip()
         if st.button("View My Data", type="primary"):
             res = sb.table("riders").select("*").eq("rider_id", rid).eq("pin", rp).execute()
-            if res.data:
-                st.session_state.update({"role": "rider", "uid": res.data[0]["rider_id"], "uname": res.data[0]["name"]})
-                st.rerun()
-            else:
-                st.error("Invalid FE ID or PIN")
+            if res.data: st.session_state.update({"role": "rider", "uid": res.data[0]["rider_id"], "uname": res.data[0]["name"]}); st.rerun()
+            else: st.error("Invalid FE ID or PIN")
     st.stop()
 
-if st.sidebar.button("Logout"):
-    st.session_state.role = None
-    st.rerun()
+if st.sidebar.button("Logout"): st.session_state.role = None; st.rerun()
 
 td = date.today()
 mon_this = td - timedelta(days=td.weekday())
@@ -46,9 +36,7 @@ mon_last = mon_this - timedelta(days=7)
 riders = pd.DataFrame(sb.table("riders").select("*").order("rider_id").execute().data or [])
 logs = pd.DataFrame(sb.table("daily_logs").select("*").gte("log_date", str(mon_last)).order("log_date", desc=True).execute().data or [])
 advs = pd.DataFrame(sb.table("advances").select("*").gte("adv_date", str(mon_last)).order("adv_date", desc=True).execute().data or [])
-
-if not riders.empty and "main_rate" not in riders.columns:
-    riders["main_rate"] = 45.0
+if not riders.empty and "main_rate" not in riders.columns: riders["main_rate"] = 45.0
 
 if st.session_state.role == "rider":
     uid = st.session_state.uid
@@ -68,18 +56,15 @@ if st.session_state.role == "rider":
         ml["Total"] = ml["total_orders"].where(ml["total_orders"] > 0, ml["single_orders"] + ml["batch_orders"])
         ml["Day_Pay"] = (ml["single_orders"] * ml["r_single_rate"]) + (ml["batch_orders"] * ml["r_batch_rate"]) + (ml["Total"] * ml["rider_special_bonus"].fillna(0))
         to, th, tden, gr = int(ml["Total"].sum()), float(ml["login_hours"].sum()), int(ml["denied_orders"].fillna(0).sum()), float(ml["Day_Pay"].sum())
-    else:
-        to, th, tden, gr = 0, 0.0, 0, 0.0
+    else: to, th, tden, gr = 0, 0.0, 0, 0.0
     ded = float(ma["amount"].sum()) if not ma.empty else 0.0
     c1, c2, c3, c4, c5 = st.columns(5)
     c1.metric("Orders", to); c2.metric("Hours", f"{th:.2f}h"); c3.metric("Denied", tden); c4.metric("Advances", f"₹{ded:,.0f}"); c5.metric("Net Salary", f"₹{gr - ded:,.0f}")
-    if not ml.empty:
-        st.dataframe(ml[["log_date", "login_hours", "Total", "single_orders", "batch_orders", "denied_orders", "Day_Pay"]].rename(columns={"log_date": "Date", "login_hours": "Hrs", "single_orders": "Main", "batch_orders": "Batch", "denied_orders": "Denied", "Day_Pay": "Earning (₹)"}), use_container_width=True, hide_index=True)
-    if not ma.empty:
-        st.subheader("Advances"); st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
+    if not ml.empty: st.dataframe(ml[["log_date", "login_hours", "Total", "single_orders", "batch_orders", "denied_orders", "Day_Pay"]].rename(columns={"log_date": "Date", "login_hours": "Hrs", "single_orders": "Main", "batch_orders": "Batch", "denied_orders": "Denied", "Day_Pay": "Earning (₹)"}), use_container_width=True, hide_index=True)
+    if not ma.empty: st.subheader("Advances"); st.dataframe(ma[["adv_date", "amount", "note"]], use_container_width=True, hide_index=True)
 
 elif st.session_state.role == "admin":
-    t1, t2, t3, t4, t5 = st.tabs(["📊 Profit (2 Wks)", "📤 Daily Entry", "💸 Advances", "🛠️ Fix/Delete", "👥 50 Riders"])
+    t1, t2, t3, t4, t5 = st.tabs(["📊 Profit (2 Wks)", "📤 Daily Entry", "💸 Advances", "✏️ Edit / Delete", "👥 Riders"])
     with t1:
         if not logs.empty:
             wk = st.radio("Week (Mon–Sun)", ["This Week", "Last Week", "2 Weeks (All)"], horizontal=True)
@@ -94,7 +79,7 @@ elif st.session_state.role == "admin":
                 fl["Profit"] = fl["Z_Rev"] - fl["R_Pay"]
                 zt, rt, pt = float(fl["Z_Rev"].sum()), float(fl["R_Pay"].sum()), float(fl["Profit"].sum())
                 c1, c2, c3, c4 = st.columns(4)
-                c1.metric("Total Orders", int(fl["Tot"].sum())); c2.metric("Main / Batch", f"{int(fl['single_orders'].sum())} / {int(fl['batch_orders'].sum())}"); c3.metric("Denied", int(fl["denied_orders"].fillna(0).sum())); c4.metric("Margin", f"{(pt/zt*100 if zt>0 else 0):.1f}%")
+                c1.metric("Orders", int(fl["Tot"].sum())); c2.metric("Main/Batch", f"{int(fl['single_orders'].sum())}/{int(fl['batch_orders'].sum())}"); c3.metric("Denied", int(fl["denied_orders"].fillna(0).sum())); c4.metric("Margin", f"{(pt/zt*100 if zt>0 else 0):.1f}%")
                 p1, p2, p3 = st.columns(3)
                 p1.metric("Zomato Billing", f"₹{zt:,.0f}"); p2.metric("Rider Salary", f"₹{rt:,.0f}"); p3.metric("👑 Net Profit", f"₹{pt:,.0f}")
                 st.bar_chart(fl.groupby("log_date")[["Z_Rev", "R_Pay", "Profit"]].sum())
@@ -103,10 +88,6 @@ elif st.session_state.role == "admin":
                 s = pd.merge(s, fa.groupby("rider_id")["amount"].sum().reset_index().rename(columns={"rider_id": "FE_ID", "amount": "Adv"}), on="FE_ID", how="left").fillna(0) if not fa.empty else s.assign(Adv=0.0)
                 s["Net_Pay"] = s["Rider_Pay"] - s["Adv"]
                 st.dataframe(s, use_container_width=True, hide_index=True)
-            else:
-                st.info("No entries for this week.")
-        else:
-            st.info("Add entries in Daily Entry.")
     with t2:
         d_in = st.date_input("Date", value=td)
         mr = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"])
@@ -114,18 +95,11 @@ elif st.session_state.role == "admin":
         dr = float(riders[riders["rider_id"] == sid].iloc[0].get("main_rate", 45.0) or 45.0)
         with st.form("man"):
             z1, z2, z3 = st.columns(3)
-            zb = z1.number_input("Zomato Base (₹)", 0.0, 500.0, 60.0, 1.0)
-            zi = z2.number_input("Zomato Incentive (₹)", 0.0, 500.0, 0.0, 1.0)
-            rsp = z3.number_input("🎉 Special Day Extra/Ord (₹)", 0.0, 500.0, 0.0, 5.0)
+            zb = z1.number_input("Zomato Base (₹)", 0.0, 500.0, 60.0, 1.0); zi = z2.number_input("Zomato Incentive (₹)", 0.0, 500.0, 0.0, 1.0); rsp = z3.number_input("🎉 Special Day Extra/Ord (₹)", 0.0, 500.0, 0.0, 5.0)
             c1, c2, c3 = st.columns(3)
-            mh = c1.number_input("Hours (e.g. 10.67)", 0.0, 24.0, 10.0, 0.01, format="%.2f")
-            mtot = c2.number_input("Total Orders", 0, 200, 20, 1)
-            mden = c3.number_input("Denied", 0, 100, 0, 1)
+            mh = c1.number_input("Hours (e.g. 10.67)", 0.0, 24.0, 10.0, 0.01, format="%.2f"); mtot = c2.number_input("Total Orders", 0, 200, 20, 1); mden = c3.number_input("Denied", 0, 100, 0, 1)
             c4, c5, c6, c7 = st.columns(4)
-            ms = c4.number_input("Main Orders", 0, 200, 15, 1)
-            mb = c5.number_input("Batch Orders", 0, 200, 5, 1)
-            rs = c6.number_input("Main Rate (₹)", 0.0, 500.0, dr, 1.0)
-            rb = c7.number_input("Batch Rate (₹)", 0.0, 500.0, 25.0, 1.0)
+            ms = c4.number_input("Main Orders", 0, 200, 15, 1); mb = c5.number_input("Batch Orders", 0, 200, 5, 1); rs = c6.number_input("Main Rate (₹)", 0.0, 500.0, dr, 1.0); rb = c7.number_input("Batch Rate (₹)", 0.0, 500.0, 25.0, 1.0)
             ft = mtot if mtot > 0 else (ms + mb)
             zd, rd = ft * (zb + zi), (ms * rs) + (mb * rb) + (ft * rsp)
             st.info(f"Zomato: **₹{zd:,.2f}** | Rider: **₹{rd:,.2f}** | Profit: **₹{zd - rd:,.2f}**")
@@ -134,13 +108,16 @@ elif st.session_state.role == "admin":
                 st.success("Saved!"); st.rerun()
     with t3:
         with st.form("adv"):
-            ad_d = st.date_input("Date", value=td)
-            ad_r = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"])
-            ad_a = st.number_input("Amount (₹)", 1.0, 50000.0, 200.0)
-            ad_n = st.text_input("Reason", "Petrol Cash")
+            ad_d = st.date_input("Date", value=td); ad_r = st.selectbox("Rider", riders["rider_id"] + " - " + riders["name"]); ad_a = st.number_input("Amount (₹)", 1.0, 50000.0, 200.0); ad_n = st.text_input("Reason", "Petrol Cash")
             if st.form_submit_button("Save Advance", type="primary"):
-                sb.table("advances").insert({"adv_date": str(ad_d), "rider_id": ad_r.split(" - ")[0], "amount": ad_a, "note": ad_n}).execute()
-                st.success("Saved!"); st.rerun()
+                sb.table("advances").insert({"adv_date": str(ad_d), "rider_id": ad_r.split(" - ")[0], "amount": ad_a, "note": ad_n}).execute(); st.rerun()
     with t4:
+        st.subheader("✏️ Edit or Delete Daily Entry")
         if not logs.empty:
-            st.dataframe(logs[["id", "log_date", "rider_id", "login_hours", "total_orders", "single_orders", "batch_orders", "denied_orders", "rider_special_bonus"]], use_container_width=True, hide_index=True)
+            opts = [f"#{r['id']} | {r['log_date']} | {r['rider_id']} | Orders: {r['total_orders']}" for _, r in logs.iterrows()]
+            sel = st.selectbox("Select Entry to Edit / Delete", opts)
+            eid = int(sel.split("|")[0].replace("#", "").strip())
+            row = logs[logs["id"] == eid].iloc[0]
+            with st.form("edit_log"):
+                ec1, ec2, ec3 = st.columns(3)
+                ed_date = ec1.date_input("Correct Date", value=date.fromisoformat(str(row["log_date"])))
